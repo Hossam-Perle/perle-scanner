@@ -170,3 +170,10 @@ function saveBatch_(req, user) {
     lock.releaseLock();
   }
 }
+
+/** Run this once from the Apps Script editor (Run ▶) to grant the script its permissions. */
+function authorize() {
+  UrlFetchApp.fetch('https://www.google.com');
+  SpreadsheetApp.getActive();
+  setup_();
+}
