@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Perle Stock Scanner</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+  :root { --red:#E94A33; --orange:#ED7830; --ink:#141414; --muted:#666; --line:#E3E5E8; --bg:#F5F6F7; --green:#1E8E3E; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, system-ui, "Segoe UI", Roboto, Arial, sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:#141414; color:#fff; padding:14px 16px; display:flex; align-items:center; gap:10px; }
+  header b { background:linear-gradient(90deg,var(--red),var(--orange)); -webkit-background-clip:text; background-clip:text; color:transparent; font-size:20px; }
+  header span { font-size:14px; opacity:.8; }
+  main { padding:14px; max-width:560px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px; }
+  .seg { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .seg button { padding:14px; font-size:17px; font-weight:700; border-radius:10px; border:2px solid var(--line); background:#fff; color:var(--ink); }
+  .seg button.on.in  { border-color:var(--green); background:#E6F4EA; color:var(--green); }
+  .seg button.on.out { border-color:var(--red); background:#FDECEA; color:var(--red); }
+  label { font-size:13px; color:var(--muted); display:block; margin-bottom:4px; }
+  select, input[type=text] { width:100%; padding:12px; font-size:16px; border:1px solid #C9CDD2; border-radius:10px; background:#fff; }
+  .row { display:flex; gap:8px; }
+  .btn { padding:12px 14px; font-size:15px; font-weight:600; border-radius:10px; border:1px solid #C9CDD2; background:#fff; color:var(--ink); }
+  .btn.primary { background:var(--red); border-color:var(--red); color:#fff; width:100%; padding:16px; font-size:17px; }
+  .btn:disabled { opacity:.5; }
+  #reader { width:100%; border-radius:10px; overflow:hidden; }
+  ul { list-style:none; margin:0; padding:0; }
+  li { display:flex; align-items:center; gap:10px; padding:10px 2px; border-bottom:1px solid var(--line); }
+  li:last-child { border-bottom:0; }
+  .id { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight:700; font-size:15px; }
+  .meta { font-size:12px; color:var(--muted); }
+  .bad .id { color:var(--red); }
+  .grow { flex:1; min-width:0; }
+  .x { border:0; background:none; font-size:22px; color:#999; padding:4px 8px; }
+  .count { font-weight:700; }
+  #toast { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); background:#141414; color:#fff; padding:10px 16px; border-radius:20px; font-size:14px; display:none; max-width:90%; text-align:center; }
+  .hidden { display:none !important; }
+  #app { display:flex; flex-direction:column; gap:12px; }
+  .result li { font-size:14px; }
+  .ok { color:var(--green); font-weight:700; } .warn { color:#B26A00; } .err { color:var(--red); font-weight:700; }
+</style>
+</head>
+<body>
+<header><b>Perle</b><span>Stock Scanner</span></header>
+<main>
+  <div id="pinCard" class="card hidden">
+    <label for="pin">Enter the team PIN</label>
+    <div class="row">
+      <input id="pin" type="text" inputmode="numeric" autocomplete="off" placeholder="PIN">
+      <button id="pinGo" class="btn" type="button">Open</button>
+    </div>
+  </div>
+  <div id="app" class="hidden">
+  <div class="card">
+    <label for="doneBy">Done by (you)</label>
+    <select id="doneBy"><option value="">Choose your name…</option></select>
+  </div>
+
+  <div class="card">
+    <div class="seg">
+      <button id="bIn" class="in on" type="button">IN to stock</button>
+      <button id="bOut" class="out" type="button">OUT to person</button>
+    </div>
+    <div id="toWrap" class="hidden" style="margin-top:10px">
+      <label for="person">Give to</label>
+      <select id="person"><option value="">Choose a name…</option></select>
+    </div>
+  </div>
+
+  <div class="card">
+    <div id="reader"></div>
+    <div class="row" style="margin-top:8px">
+      <button id="cam" class="btn" type="button" style="flex:1">Start camera</button>
+      <label class="btn" style="flex:1;text-align:center;margin:0;color:var(--ink);font-size:15px">
+        Scan from photo<input id="photo" type="file" accept="image/*" capture="environment" class="hidden">
+      </label>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <input id="manual" type="text" placeholder="Or type an ID, e.g. PRL-IPH-0001" autocapitalize="characters">
+      <button id="add" class="btn" type="button">Add</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between;align-items:center">
+      <div>Scanned: <span id="n" class="count">0</span></div>
+      <button id="clear" class="btn" type="button">Clear</button>
+    </div>
+    <ul id="list"></ul>
+  </div>
+
+  <div class="card">
+    <label for="note">Note (optional)</label>
+    <input id="note" type="text" placeholder="e.g. for the Face Motion sessions">
+  </div>
+
+  <button id="save" class="btn primary" type="button" disabled>Save</button>
+
+  <div id="result" class="card result hidden"></div>
+  </div>
+</main>
+<div id="toast"></div>
+
+<script>
+  const API = 'https://script.google.com/macros/s/AKfycbz6lzyj-PtOZjGcKAAlNcFmLAzZgl-aUW8XoUghx9DYirGMnLLRNuqi7PqRolrSG-h-/exec';
+  const $ = id => document.getElementById(id);
+  async function api(body) {
+    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(Object.assign({ pin: store('perlePin') }, body)) });
+    const j = await r.json();
+    if (!j.ok) { const e = new Error(j.error || 'Request failed'); e.badPin = j.badPin; throw e; }
+    return j.data;
+  }
+  let dir = 'IN', assets = {}, items = [], scanner = null, scanning = false, lastCode = '', lastAt = 0;
+
+  function toast(t) { const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(el._t); el._t = setTimeout(() => el.style.display = 'none', 1800); }
+  function buzz(ms) { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) {} }
+  function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
+
+  function setDir(d) {
+    dir = d;
+    $('bIn').classList.toggle('on', d === 'IN');
+    $('bOut').classList.toggle('on', d === 'OUT');
+    $('toWrap').classList.toggle('hidden', d !== 'OUT');
+    refresh();
+  }
+  $('bIn').onclick = () => setDir('IN');
+  $('bOut').onclick = () => setDir('OUT');
+  $('person').onchange = refresh;
+  $('doneBy').onchange = () => { store('perleDoneBy', $('doneBy').value); refresh(); };
+
+  function addId(raw) {
+    const id = String(raw || '').trim().toUpperCase();
+    if (!id) return;
+    if (items.includes(id)) { toast(id + ' is already in the list'); buzz([40, 60, 40]); return; }
+    items.unshift(id); buzz(80);
+    toast(assets[id] ? 'Added ' + id : id + ' is not in the register');
+    render();
+  }
+
+  function render() {
+    $('n').textContent = items.length;
+    $('list').innerHTML = '';
+    items.forEach(id => {
+      const a = assets[id];
+      const li = document.createElement('li');
+      if (!a) li.className = 'bad';
+      const now = a ? (a.status + (a.assigned ? ' · with ' + a.assigned : '')) : 'Not in the register — will be skipped';
+      li.innerHTML = '<div class="grow"><div class="id"></div><div class="meta"></div></div><button class="x" type="button" aria-label="Remove">×</button>';
+      li.querySelector('.id').textContent = id;
+      li.querySelector('.meta').textContent = (a ? a.type + ' · ' : '') + now;
+      li.querySelector('.x').onclick = () => { items = items.filter(x => x !== id); render(); };
+      $('list').appendChild(li);
+    });
+    refresh();
+  }
+
+  function refresh() {
+    const ok = items.length && $('doneBy').value && (dir === 'IN' || $('person').value);
+    $('save').disabled = !ok;
+    $('save').textContent = items.length ? `Save ${items.length} ${dir === 'IN' ? 'IN to stock' : 'OUT to ' + ($('person').value || '…')}` : 'Save';
+  }
+
+  function onScan(text) {
+    const now = Date.now();
+    if (text === lastCode && now - lastAt < 2000) return;   // same sticker still in view
+    lastCode = text; lastAt = now;
+    addId(text);
+  }
+
+  $('cam').onclick = async () => {
+    if (scanning) { await scanner.stop(); scanning = false; $('cam').textContent = 'Start camera'; return; }
+    scanner = scanner || new Html5Qrcode('reader');
+    try {
+      await scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 220, height: 220 } }, onScan);
+      scanning = true; $('cam').textContent = 'Stop camera';
+    } catch (e) {
+      toast('Camera blocked here — use "Scan from photo"');
+    }
+  };
+
+  $('photo').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const s = new Html5Qrcode('reader');
+    try { onScan(await s.scanFile(f, false)); } catch (err) { toast('No QR found in that photo'); }
+    e.target.value = '';
+  };
+
+  $('add').onclick = () => { addId($('manual').value); $('manual').value = ''; };
+  $('manual').onkeydown = e => { if (e.key === 'Enter') $('add').onclick(); };
+  $('clear').onclick = () => { items = []; render(); };
+
+  $('save').onclick = () => {
+    $('save').disabled = true; $('save').textContent = 'Saving…';
+    api({ action: 'save', direction: dir, ids: items, person: $('person').value, note: $('note').value, doneBy: $('doneBy').value })
+      .then(res => {
+        const r = $('result'); r.classList.remove('hidden');
+        r.innerHTML = '<div><span class="ok">Saved ' + res.saved + '</span> · by ' + $('doneBy').value + ' · batch ' + res.batch + '</div><ul></ul>';
+        res.results.forEach(x => {
+          const li = document.createElement('li');
+          li.innerHTML = '<span class="id"></span><span></span>';
+          li.firstChild.textContent = x.id;
+          li.lastChild.className = x.ok ? (x.msg ? 'warn' : 'ok') : 'err';
+          li.lastChild.textContent = x.ok ? (x.msg || 'OK') : x.msg;
+          r.querySelector('ul').appendChild(li);
+          if (x.ok && assets[x.id]) { assets[x.id].status = dir === 'OUT' ? 'In Use' : 'In Stock'; assets[x.id].assigned = dir === 'OUT' ? $('person').value : ''; }
+        });
+        items = []; $('note').value = ''; render(); buzz(200);
+        r.scrollIntoView({ behavior: 'smooth' });
+      })
+      .catch(err => { toast(err.message || 'Save failed'); refresh(); });
+  };
+
+  function load() {
+    $('pinCard').classList.add('hidden');
+    api({ action: 'init' }).then(d => {
+      $('app').classList.remove('hidden');
+      assets = d.assets;
+      ['person', 'doneBy'].forEach(s => { while ($(s).options.length > 1) $(s).remove(1); });
+      const fill = (sel, list) => list.forEach(p => { const o = document.createElement('option'); o.value = o.textContent = p; $(sel).appendChild(o); });
+      fill('person', d.people); fill('doneBy', d.team);
+      const saved = store('perleDoneBy'); if (saved && d.team.includes(saved)) $('doneBy').value = saved;
+      if (!d.team.length) toast('Add team names in People, column B');
+      render();
+    }).catch(e => {
+      if (e.badPin) { store('perlePin', ''); toast('Wrong PIN'); }
+      else toast('Could not load the sheet: ' + e.message);
+      $('pinCard').classList.remove('hidden');
+    });
+  }
+  $('pinGo').onclick = () => { store('perlePin', $('pin').value.trim()); $('pin').value = ''; load(); };
+  $('pin').onkeydown = e => { if (e.key === 'Enter') $('pinGo').onclick(); };
+  if (store('perlePin')) load(); else $('pinCard').classList.remove('hidden');
+</script>
+</body>
+</html>
