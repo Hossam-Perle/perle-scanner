@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Perle Stock Scanner</title>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://accounts.google.com/gsi/client" async></script>
 <style>
   :root { --red:#E94A33; --orange:#ED7830; --ink:#141414; --muted:#666; --line:#E3E5E8; --bg:#F5F6F7; --green:#1E8E3E; }
   * { box-sizing: border-box; }
@@ -44,17 +45,14 @@
 <body>
 <header><b>Perle</b><span>Stock Scanner</span></header>
 <main>
-  <div id="pinCard" class="card hidden">
-    <label for="pin">Enter the team PIN</label>
-    <div class="row">
-      <input id="pin" type="text" inputmode="numeric" autocomplete="off" placeholder="PIN">
-      <button id="pinGo" class="btn" type="button">Open</button>
-    </div>
+  <div id="signCard" class="card hidden" style="text-align:center">
+    <p style="margin:4px 0 12px">Sign in with your Perle Google account</p>
+    <div id="gbtn" style="display:flex;justify-content:center"></div>
   </div>
   <div id="app" class="hidden">
-  <div class="card">
-    <label for="doneBy">Done by (you)</label>
-    <select id="doneBy"><option value="">Choose your name…</option></select>
+  <div class="card row" style="justify-content:space-between;align-items:center">
+    <div>Signed in as <b id="me"></b></div>
+    <button id="signOut" class="btn" type="button">Sign out</button>
   </div>
 
   <div class="card">
@@ -103,13 +101,15 @@
 <div id="toast"></div>
 
 <script>
+  const CLIENT_ID = '1041608342002-7f3mjhrkfdcrn7bo350jr9eme2925a6t.apps.googleusercontent.com';
+  let idToken = '';
   const API = 'https://script.google.com/macros/s/AKfycbz6lzyj-PtOZjGcKAAlNcFmLAzZgl-aUW8XoUghx9DYirGMnLLRNuqi7PqRolrSG-h-/exec';
   const $ = id => document.getElementById(id);
   async function api(body) {
     const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(Object.assign({ pin: store('perlePin') }, body)) });
+      body: JSON.stringify(Object.assign({ idToken }, body)) });
     const j = await r.json();
-    if (!j.ok) { const e = new Error(j.error || 'Request failed'); e.badPin = j.badPin; throw e; }
+    if (!j.ok) { const e = new Error(j.error || 'Request failed'); e.auth = j.auth; throw e; }
     return j.data;
   }
   let dir = 'IN', assets = {}, items = [], scanner = null, scanning = false, lastCode = '', lastAt = 0;
@@ -128,7 +128,6 @@
   $('bIn').onclick = () => setDir('IN');
   $('bOut').onclick = () => setDir('OUT');
   $('person').onchange = refresh;
-  $('doneBy').onchange = () => { store('perleDoneBy', $('doneBy').value); refresh(); };
 
   function addId(raw) {
     const id = String(raw || '').trim().toUpperCase();
@@ -157,7 +156,7 @@
   }
 
   function refresh() {
-    const ok = items.length && $('doneBy').value && (dir === 'IN' || $('person').value);
+    const ok = items.length && (dir === 'IN' || $('person').value);
     $('save').disabled = !ok;
     $('save').textContent = items.length ? `Save ${items.length} ${dir === 'IN' ? 'IN to stock' : 'OUT to ' + ($('person').value || '…')}` : 'Save';
   }
@@ -193,10 +192,10 @@
 
   $('save').onclick = () => {
     $('save').disabled = true; $('save').textContent = 'Saving…';
-    api({ action: 'save', direction: dir, ids: items, person: $('person').value, note: $('note').value, doneBy: $('doneBy').value })
+    api({ action: 'save', direction: dir, ids: items, person: $('person').value, note: $('note').value })
       .then(res => {
         const r = $('result'); r.classList.remove('hidden');
-        r.innerHTML = '<div><span class="ok">Saved ' + res.saved + '</span> · by ' + $('doneBy').value + ' · batch ' + res.batch + '</div><ul></ul>';
+        r.innerHTML = '<div><span class="ok">Saved ' + res.saved + '</span> · by ' + $('me').textContent + ' · batch ' + res.batch + '</div><ul></ul>';
         res.results.forEach(x => {
           const li = document.createElement('li');
           li.innerHTML = '<span class="id"></span><span></span>';
@@ -209,29 +208,30 @@
         items = []; $('note').value = ''; render(); buzz(200);
         r.scrollIntoView({ behavior: 'smooth' });
       })
-      .catch(err => { toast(err.message || 'Save failed'); refresh(); });
+      .catch(err => { toast(err.message || 'Save failed'); refresh(); if (err.auth) needSignIn(); });
   };
 
+  function needSignIn() {
+    idToken = ''; $('app').classList.add('hidden'); $('signCard').classList.remove('hidden');
+    try { google.accounts.id.prompt(); } catch (e) {}
+  }
   function load() {
-    $('pinCard').classList.add('hidden');
+    $('signCard').classList.add('hidden');
     api({ action: 'init' }).then(d => {
       $('app').classList.remove('hidden');
-      assets = d.assets;
-      ['person', 'doneBy'].forEach(s => { while ($(s).options.length > 1) $(s).remove(1); });
-      const fill = (sel, list) => list.forEach(p => { const o = document.createElement('option'); o.value = o.textContent = p; $(sel).appendChild(o); });
-      fill('person', d.people); fill('doneBy', d.team);
-      const saved = store('perleDoneBy'); if (saved && d.team.includes(saved)) $('doneBy').value = saved;
-      if (!d.team.length) toast('Add team names in People, column B');
+      assets = d.assets; $('me').textContent = d.user.name;
+      while ($('person').options.length > 1) $('person').remove(1);
+      d.people.forEach(p => { const o = document.createElement('option'); o.value = o.textContent = p; $('person').appendChild(o); });
       render();
-    }).catch(e => {
-      if (e.badPin) { store('perlePin', ''); toast('Wrong PIN'); }
-      else toast('Could not load the sheet: ' + e.message);
-      $('pinCard').classList.remove('hidden');
-    });
+    }).catch(e => { toast(e.message); needSignIn(); });
   }
-  $('pinGo').onclick = () => { store('perlePin', $('pin').value.trim()); $('pin').value = ''; load(); };
-  $('pin').onkeydown = e => { if (e.key === 'Enter') $('pinGo').onclick(); };
-  if (store('perlePin')) load(); else $('pinCard').classList.remove('hidden');
+  $('signOut').onclick = () => { try { google.accounts.id.disableAutoSelect(); } catch (e) {} needSignIn(); };
+  window.onload = () => {
+    google.accounts.id.initialize({ client_id: CLIENT_ID, auto_select: true, hd: 'perle.ai',
+      callback: r => { idToken = r.credential; load(); } });
+    google.accounts.id.renderButton($('gbtn'), { theme: 'filled_black', size: 'large', shape: 'pill', text: 'signin_with' });
+    needSignIn();
+  };
 </script>
 </body>
 </html>
