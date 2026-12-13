@@ -40,6 +40,10 @@
   #app { display:flex; flex-direction:column; gap:12px; }
   .result li { font-size:14px; }
   .ok { color:var(--green); font-weight:700; } .warn { color:#B26A00; } .err { color:var(--red); font-weight:700; }
+  #nfcReader { width:100%; border-radius:10px; overflow:hidden; }
+  .nfc-id { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight:700; font-size:22px; text-align:center; margin:6px 0 2px; }
+  .nfc-msg { text-align:center; font-size:16px; margin:8px 0; }
+  .nfc-msg.ok { font-size:18px; }
 </style>
 </head>
 <body>
@@ -77,6 +81,26 @@
     <div class="row" style="margin-top:8px">
       <input id="manual" type="text" placeholder="Or type an ID, e.g. PRL-IPH-0001" autocapitalize="characters">
       <button id="add" class="btn" type="button">Add</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between;align-items:center">
+      <div><b>NFC tags</b><div class="meta">Scan a device's QR, then write it onto its NFC sticker</div></div>
+      <button id="nfcBtn" class="btn" type="button">Program NFC</button>
+    </div>
+    <div id="nfcNo" class="meta hidden" style="margin-top:8px">Writing NFC tags works only in Chrome on an Android phone. iPhones can't write NFC tags from a web page.</div>
+    <div id="nfcPanel" class="hidden" style="margin-top:10px">
+      <div id="nfcReader"></div>
+      <div id="nfcInfo" class="hidden">
+        <div id="nfcId" class="nfc-id"></div>
+        <div id="nfcMeta" class="meta" style="text-align:center"></div>
+        <div id="nfcMsg" class="nfc-msg"></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="nfcGo" class="btn hidden" type="button" style="flex:1"></button>
+        <button id="nfcStop" class="btn" type="button" style="flex:1">Close</button>
+      </div>
     </div>
   </div>
 
@@ -170,6 +194,7 @@
 
   $('cam').onclick = async () => {
     if (scanning) { await scanner.stop(); scanning = false; $('cam').textContent = 'Start camera'; return; }
+    if (nfc.state !== 'idle') await $('nfcStop').onclick();   // one camera at a time
     scanner = scanner || new Html5Qrcode('reader');
     try {
       await scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 220, height: 220 } }, onScan);
@@ -184,6 +209,125 @@
     const s = new Html5Qrcode('reader');
     try { onScan(await s.scanFile(f, false)); } catch (err) { toast('No QR found in that photo'); }
     e.target.value = '';
+  };
+
+  // ---- NFC programming (Web NFC: Chrome on Android only) ----
+  // Each sticker gets one URL record: the scanner page with the device ID, e.g.
+  // https://hossam-perle.github.io/perle-scanner/?id=PRL-IPH-0001 (about 50 bytes; NTAG213 holds 144).
+  const TAG_BASE = 'https://hossam-perle.github.io/perle-scanner/';
+  const tagUrl = id => TAG_BASE + '?id=' + encodeURIComponent(id);
+  const nfc = { reader: null, abort: null, wAbort: null, cam: null, camOn: false, id: '', state: 'idle', writeStart: 0, lastRead: null };
+
+  if (!('NDEFReader' in window)) { $('nfcBtn').disabled = true; $('nfcNo').classList.remove('hidden'); }
+
+  function nfcShow(msg, cls, goLabel) {
+    $('nfcMsg').textContent = msg; $('nfcMsg').className = 'nfc-msg' + (cls ? ' ' + cls : '');
+    $('nfcGo').classList.toggle('hidden', !goLabel); $('nfcGo').textContent = goLabel || '';
+  }
+
+  function urlFromRecord(rec) {
+    try {
+      if (rec.recordType === 'url' || rec.recordType === 'absolute-url') return new TextDecoder().decode(rec.data);
+    } catch (e) {}
+    return '';
+  }
+
+  function onTagRead(ev) {
+    const url = (ev.message.records || []).map(urlFromRecord).find(Boolean) || '';
+    nfc.lastRead = { url, at: Date.now() };
+    if (nfc.state === 'verify') checkTag(url);
+  }
+
+  function checkTag(url) {
+    if (url === tagUrl(nfc.id)) {
+      nfc.state = 'done'; buzz([80, 60, 80]);
+      nfcShow('✓ Written and checked. Tag now holds ' + nfc.id, 'ok', 'Next device');
+    } else {
+      nfc.state = 'failed'; buzz([200, 100, 200]);
+      nfcShow('The tag reads back ' + (url ? '"' + url + '"' : 'nothing') + ', not ' + nfc.id + '. Tap "Try again".', 'err', 'Try again');
+    }
+  }
+
+  async function nfcStart() {
+    // Ask for NFC permission now, while the button tap still counts as a user gesture,
+    // so the write later can run on its own after the QR is read.
+    if (!nfc.reader) {
+      try {
+        nfc.reader = new NDEFReader();
+        nfc.abort = new AbortController();
+        nfc.reader.onreading = onTagRead;
+        await nfc.reader.scan({ signal: nfc.abort.signal });
+      } catch (e) {
+        nfc.reader = null;
+        toast(e.name === 'NotAllowedError' ? 'NFC permission was blocked. Allow it in Chrome site settings.' : 'NFC is off or not available. Turn on NFC in phone settings.');
+        return;
+      }
+    }
+    if (scanning) { await scanner.stop(); scanning = false; $('cam').textContent = 'Start camera'; }
+    $('nfcPanel').classList.remove('hidden'); $('nfcBtn').disabled = true;
+    nfcScanQr();
+  }
+
+  async function nfcScanQr() {
+    nfc.state = 'qr'; nfc.id = '';
+    $('nfcInfo').classList.add('hidden'); nfcShow('');
+    $('nfcReader').classList.remove('hidden');
+    nfc.cam = nfc.cam || new Html5Qrcode('nfcReader');
+    try {
+      await nfc.cam.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 220, height: 220 } }, onNfcQr);
+      nfc.camOn = true;
+    } catch (e) { toast('Camera blocked here'); }
+  }
+
+  async function nfcCamOff() {
+    if (nfc.camOn) { try { await nfc.cam.stop(); } catch (e) {} nfc.camOn = false; }
+    $('nfcReader').classList.add('hidden');
+  }
+
+  async function onNfcQr(text) {
+    if (nfc.state !== 'qr') return;
+    const id = String(text || '').trim().toUpperCase();
+    if (!id) return;
+    nfc.state = 'got'; nfc.id = id; buzz(80);
+    await nfcCamOff();
+    const a = assets[id];
+    $('nfcId').textContent = id;
+    $('nfcMeta').textContent = a ? a.type + ' · ' + a.status + (a.assigned ? ' · with ' + a.assigned : '') : '';
+    $('nfcInfo').classList.remove('hidden');
+    if (a) nfcWrite();
+    else nfcShow('This ID is not in the register. Check you scanned the right sticker.', 'warn', 'Write anyway');
+  }
+
+  async function nfcWrite() {
+    if (nfc.wAbort) nfc.wAbort.abort();
+    const ctl = nfc.wAbort = new AbortController();
+    nfc.state = 'writing'; nfc.writeStart = Date.now();
+    nfcShow('Hold the NFC sticker against the back of the phone…');
+    try {
+      await nfc.reader.write({ records: [{ recordType: 'url', data: tagUrl(nfc.id) }] }, { overwrite: true, signal: ctl.signal });
+    } catch (e) {
+      if (ctl.signal.aborted) return;   // closed, or a newer write replaced this one
+      nfc.state = 'failed'; buzz([200, 100, 200]);
+      nfcShow('Could not write the tag (' + (e.message || e.name) + '). Tap "Try again".', 'err', 'Try again');
+      return;
+    }
+    // Check what is on the tag now. Chrome may already have read it during the write;
+    // if not, ask for one more tap.
+    nfc.state = 'verify';
+    const r = nfc.lastRead;
+    if (r && r.at >= nfc.writeStart && r.url === tagUrl(nfc.id)) return checkTag(r.url);
+    nfcShow('Written. Lift the phone and tap the sticker once more to check it.');
+  }
+
+  $('nfcBtn').onclick = nfcStart;
+  $('nfcGo').onclick = () => {
+    if (nfc.state === 'got' || nfc.state === 'failed') nfcWrite();
+    else nfcScanQr();
+  };
+  $('nfcStop').onclick = async () => {
+    if (nfc.wAbort) nfc.wAbort.abort();
+    await nfcCamOff(); nfc.state = 'idle';
+    $('nfcPanel').classList.add('hidden'); $('nfcBtn').disabled = false;
   };
 
   $('add').onclick = () => { addId($('manual').value); $('manual').value = ''; };
